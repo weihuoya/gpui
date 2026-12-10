@@ -2110,6 +2110,7 @@ impl Window {
             window_background,
             app_id,
             window_min_size,
+            ui_scale,
             window_decorations,
             #[cfg_attr(
                 not(any(target_os = "linux", target_os = "freebsd")),
@@ -2125,6 +2126,12 @@ impl Window {
         let initial_window_title = titlebar
             .as_ref()
             .and_then(|titlebar| titlebar.title.clone());
+
+        let ui_scale = if ui_scale.is_finite() && ui_scale > 0.0 {
+            ui_scale
+        } else {
+            1.0
+        };
 
         // Explicit bounds only make sense on the display they were computed for.
         let active_window = cx
@@ -2159,6 +2166,7 @@ impl Window {
                 show,
                 display_id,
                 window_min_size,
+                ui_scale,
                 app_id: app_id.clone(),
                 icon,
                 #[cfg(target_os = "macos")]
