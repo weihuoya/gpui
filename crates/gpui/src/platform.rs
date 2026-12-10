@@ -3150,6 +3150,10 @@ pub struct WindowOptions {
     /// Window minimum size
     pub window_min_size: Option<Size<Pixels>>,
 
+    /// Additional application-controlled UI scaling, independent of the display scale.
+    /// Currently supported on Wayland.
+    pub ui_scale: f32,
+
     /// Whether to use client or server-side decorations on X11 and Wayland.
     /// The platform may ignore requests it cannot satisfy.
     pub window_decorations: Option<WindowDecorations>,
@@ -3227,6 +3231,8 @@ pub struct WindowParams {
 
     pub window_min_size: Option<Size<Pixels>>,
 
+    pub ui_scale: f32,
+
     #[cfg(target_os = "macos")]
     pub tabbing_identifier: Option<String>,
 
@@ -3297,6 +3303,7 @@ impl Default for WindowOptions {
             icon: None,
             app_id: None,
             window_min_size: None,
+            ui_scale: 1.0,
             window_decorations: None,
             tabbing_identifier: None,
             use_display_p3: false,

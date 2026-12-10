@@ -642,11 +642,21 @@ impl TouchGestureRecognizer {
                     if accumulated == Point::default() {
                         self.state = TouchGestureState::Caught(touch);
                     } else {
-                        // The first movement picks the axis; from here on this
-                        // is an ordinary pan, so let the pan arm emit it.
+                        // Emit every movement immediately, but wait out the touch
+                        // slop before committing to an axis. A finger that lands
+                        // on a fling often jitters a pixel sideways first; locking
+                        // to that axis makes a vertical list ignore the vertical
+                        // drag that follows.
                         let axis = dominant_axis(accumulated);
                         self.state = TouchGestureState::Panning { touch, axis };
-                        return self.handle_event_at(event, now);
+                        let recognized = self.handle_event_at(event, now);
+                        if accumulated.magnitude() <= f64::from(self.tuning.touch_slop)
+                            && let TouchGestureState::Panning { touch, .. } =
+                                mem::replace(&mut self.state, TouchGestureState::Idle)
+                        {
+                            self.state = TouchGestureState::Caught(touch);
+                        }
+                        return recognized;
                     }
                 }
                 TouchGestureState::Panning { mut touch, axis } if touch.id == event.id => {
@@ -769,6 +779,12 @@ impl TouchGestureRecognizer {
                         Axis::Vertical => velocity.x = 0.,
                         Axis::Horizontal => velocity.y = 0.,
                     }
+                    // A quadratic fit can overshoot while the finger decelerates
+                    // and report a velocity opposite to the latest real movement.
+                    if movements_oppose(point(px(velocity.x), px(velocity.y)), touch.last_movement)
+                    {
+                        velocity = Point::default();
+                    }
                     let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
                     let mut release_delta = event.position - touch.emitted_position;
                     lock_delta_to_axis(&mut release_delta, axis);
@@ -804,6 +820,13 @@ impl TouchGestureRecognizer {
                                 emitted_distance,
                             });
                         }
+                    }
+                    if self.momentum.is_none()
+                        && movements_oppose(release_delta, touch.last_movement)
+                    {
+                        // Without a fling to absorb prediction overshoot, keep
+                        // the predicted position instead of snapping backwards.
+                        release_delta = Point::default();
                     }
                     recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
                         touch.start_position,
@@ -1395,7 +1418,7 @@ mod tests {
     }
 
     #[test]
-    fn predicted_positions_lead_the_pan_but_totals_converge_on_release() {
+    fn predicted_positions_lead_the_pan_without_slow_release_reversal() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let now = Instant::now();
         let touch = TouchId(1);
@@ -1421,9 +1444,8 @@ mod tests {
         };
         assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(6.)));
 
-        // A release without a fling (the finger stopped long before lifting)
-        // targets the raw position: the total scrolled distance equals the
-        // finger's actual travel despite the predictions.
+        // A release without a fling discards the remaining prediction
+        // overshoot instead of moving the content opposite to the finger.
         let recognized = recognizer.handle_event_at(
             &touch_event(touch, TouchPhase::Ended, 100., 130.),
             now + Duration::from_millis(120),
@@ -1433,7 +1455,56 @@ mod tests {
         };
         assert_eq!(scroll.touch_phase, TouchPhase::Ended);
         assert!(!recognizer.has_momentum());
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(-4.)));
+        assert_eq!(
+            scroll.delta.pixel_delta(px(16.)),
+            Point::<Pixels>::default()
+        );
+    }
+
+    #[test]
+    fn slow_release_does_not_reverse_prediction_overshoot() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let touch = TouchId(1);
+
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
+        let mut moved = touch_event(touch, TouchPhase::Moved, 100., 120.);
+        moved.predicted_position = Some(point(px(100.), px(130.)));
+        recognizer.handle_event_at(&moved, now + Duration::from_millis(16));
+
+        let recognized = recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Ended, 100., 120.),
+            now + Duration::from_millis(120),
+        );
+        let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
+            panic!("expected scroll, got {recognized:?}");
+        };
+        assert!(!recognizer.has_momentum());
+        assert_eq!(
+            scroll.delta.pixel_delta(px(16.)),
+            Point::<Pixels>::default()
+        );
+    }
+
+    #[test]
+    fn decelerating_to_a_stop_does_not_fling_in_the_opposite_direction() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let touch = TouchId(1);
+
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 500.), now);
+        for (step, position) in [470., 450., 440., 435., 435.].into_iter().enumerate() {
+            recognizer.handle_event_at(
+                &touch_event(touch, TouchPhase::Moved, 100., position),
+                now + Duration::from_millis((step + 1) as u64 * 16),
+            );
+        }
+        recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Ended, 100., 435.),
+            now + Duration::from_millis(96),
+        );
+
+        assert!(!recognizer.has_momentum());
     }
 
     #[test]
