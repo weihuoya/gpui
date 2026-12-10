@@ -108,8 +108,8 @@ use gpui::{
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
-    WindowParams, point, px, size,
+    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowBounds, WindowButtonLayout,
+    WindowKind, WindowParams, point, px, size,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -1290,8 +1290,31 @@ impl WaylandConnection {
     pub(crate) fn open_window(
         &self,
         handle: AnyWindowHandle,
-        params: WindowParams,
+        mut params: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
+        let ui_scale = params.ui_scale;
+        params.window_bounds = match params.window_bounds {
+            WindowBounds::Windowed(mut bounds) => {
+                bounds *= ui_scale;
+                WindowBounds::Windowed(bounds)
+            }
+            WindowBounds::Maximized(mut bounds) => {
+                bounds *= ui_scale;
+                WindowBounds::Maximized(bounds)
+            }
+            WindowBounds::Fullscreen(mut bounds) => {
+                bounds *= ui_scale;
+                WindowBounds::Fullscreen(bounds)
+            }
+        };
+        params.window_min_size = params
+            .window_min_size
+            .map(|size| size.map(|dimension| dimension * ui_scale));
+        if let WindowKind::AnchoredPopup(options) = &mut params.kind {
+            options.anchor_rect *= ui_scale;
+            options.offset *= ui_scale;
+        }
+
         let mut state = self.0.borrow_mut();
 
         // Popups name their parent explicitly. Other kinds are parented to the focused window.
