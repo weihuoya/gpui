@@ -3554,6 +3554,7 @@ mod tests {
                     display_id: None,
                     app_id: None,
                     window_min_size: None,
+                    ui_scale: 1.0,
                 };
                 let window = resources.create_window(
                     first_window.handle,

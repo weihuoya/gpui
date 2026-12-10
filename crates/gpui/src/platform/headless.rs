@@ -509,6 +509,7 @@ mod tests {
                 show: false,
                 display_id: None,
                 window_min_size: None,
+                ui_scale: 1.0,
                 app_id: None,
                 icon: None,
                 #[cfg(target_os = "macos")]
